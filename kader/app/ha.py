@@ -1,4 +1,4 @@
-"""Praat met Home Assistant via de Supervisor. Leest alleen; de enige actie is Gemini vragen om nummers."""
+"""Praat met Home Assistant via de Supervisor. Leest agenda, weer en rijtijd, vraagt Gemini om nummers en meldt de batterijstand van het kader."""
 import os
 import requests
 
@@ -18,3 +18,6 @@ class HA:
         r = self.s.post(f"{self.b}/services/{domein}/{dienst}?return_response", json=data, timeout=120)
         r.raise_for_status()
         return r.json()["service_response"]
+
+    def zet_sensor(self, entiteit, stand, eigenschappen):
+        self.s.post(f"{self.b}/states/{entiteit}", json={"state": stand, "attributes": eigenschappen}, timeout=10).raise_for_status()

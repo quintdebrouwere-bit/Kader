@@ -49,6 +49,33 @@ def planner(w):
         time.sleep(20)
 
 
+def te_tonen(m):
+    """Naam van het bestand dat nu op het kader hoort."""
+    nu = m.nu(); wat = planning.nu_te_tonen(m.o, nu)
+    if m.g.get("handmatig") == planning.beurt(m.o, nu): wat = "collage"       # iemand drukte op de knop
+    # een krant van gisteren is erger dan een collage
+    if wat == "krant" and (m.g.get("krant") or "")[:10] != nu.date().isoformat() and (m.data / "collage.png").exists(): wat = "collage"
+    if not (m.data / f"{wat}.png").exists(): wat = "krant" if wat == "collage" else "collage"
+    return wat
+
+
+def stand(m, w, vraag):
+    """Antwoord aan het kader: <herkenningsteken> <seconden slapen>. Nul seconden = wakker blijven voor onderhoud."""
+    try:
+        volt = float(vraag.get("v", ["0"])[0])
+        if 2.5 < volt < 5:
+            m.g["volt"] = round(volt, 2); m.g["gezien"] = m.nu().isoformat(); m.onthoud()
+            m.meld_batterij(volt)
+    except ValueError: pass
+    if vraag.get("knop") == ["1"]:
+        w.doe("collage"); m.g["handmatig"] = planning.beurt(m.o, m.nu()); m.onthoud()
+    wat = te_tonen(m); p = m.data / f"{wat}.png"
+    teken = f"{wat}-{int(p.stat().st_mtime)}" if p.exists() else "niets"
+    slaap = planning.slaap(m.o, m.nu())
+    if m.g.pop("wakker", None): m.onthoud(); slaap = 0
+    return f"{teken} {slaap}"
+
+
 def server(w, key, poort, ingress):
     m = w.m
 
@@ -73,22 +100,18 @@ def server(w, key, poort, ingress):
                 return self.stuur(404, "text/plain", "niet gevonden")
             deel = pad.strip("/").split("/")
             if len(deel) != 2 or not hmac.compare_digest(deel[0].encode(), key.encode()): return self.stuur(404, "text/plain", "niet gevonden")
-            nu = m.nu()
-            if deel[1] == "slaap": return self.stuur(200, "text/plain", str(planning.slaap(m.o, nu)))
-            if deel[1] == "kader.png":
-                wat = planning.nu_te_tonen(m.o, nu)
-                # een krant van gisteren is erger dan een collage
-                if wat == "krant" and (m.g.get("krant") or "")[:10] != nu.date().isoformat() and (m.data / "collage.png").exists(): wat = "collage"
-                if not (m.data / f"{wat}.png").exists(): wat = "krant" if wat == "collage" else "collage"
-                return self.bestand(f"{wat}.png")
+            if deel[1] == "stand": return self.stuur(200, "text/plain", stand(m, w, parse_qs(urlparse(self.path).query)))
+            if deel[1] == "kader.png": return self.bestand(te_tonen(m) + ".png")
             self.stuur(404, "text/plain", "niet gevonden")
         do_HEAD = do_GET
 
         def do_POST(self):
             if not ingress or self.client_address[0] not in INGRESS: return self.stuur(403, "text/plain", "nee")
             wat = parse_qs(urlparse(self.path).query).get("wat", [""])[0]
-            if wat not in ("krant", "collage"): return self.stuur(400, "text/plain", "onbekend")
-            w.start(wat); self.send_response(303); self.send_header("Location", "./"); self.send_header("Content-Length", "0"); self.end_headers()
+            if wat == "wakker": m.g["wakker"] = True; m.onthoud()
+            elif wat in ("krant", "collage"): w.start(wat)
+            else: return self.stuur(400, "text/plain", "onbekend")
+            self.send_response(303); self.send_header("Location", "./"); self.send_header("Content-Length", "0"); self.end_headers()
 
     ThreadingHTTPServer(("0.0.0.0", poort), V).serve_forever()
 
@@ -101,12 +124,15 @@ def pagina(m, w, key):
         return f"<section><h2>{titel}</h2><p>{t or '&nbsp;'}</p>{beeld}<form method=post action='maak?wat={wat}'><button>Maak opnieuw</button></form></section>"
     from collage import MODEL
     stand = [f"{len(m.fotos())} foto's in het album", "gezichtsherkenning " + ("actief" if MODEL.exists() else "niet beschikbaar"),
-             f"nu op het kader: {planning.nu_te_tonen(m.o, m.nu())}"] + m.meldingen
+             f"nu aan de beurt: {te_tonen(m)}"]
+    if m.g.get("volt"): stand.append(f"batterij {m.batterij(m.g['volt'])}%, kader laatst gezien {m.g['gezien'][:16].replace('T', ' om ')}")
+    if m.g.get("wakker"): stand.append("het kader blijft bij de volgende controle een half uur wakker")
+    stand += m.meldingen
     ververs = "<meta http-equiv=refresh content=5>" if w.bezig else ""
     return f"""<!doctype html><html lang=nl><meta charset=utf-8><meta name=viewport content='width=device-width'>{ververs}<title>Kader</title>
 <style>body{{font:16px/1.5 system-ui;margin:0;padding:16px;background:#f3f1ec;color:#222}}main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px;max-width:1100px;margin:auto}}img{{width:100%;border:10px solid #fff;box-shadow:0 2px 14px #0003;box-sizing:border-box}}h2{{margin:0}}p{{margin:4px 0 10px}}button{{font:inherit;padding:10px 18px;margin-top:12px;border:0;border-radius:8px;background:#222;color:#fff}}code{{word-break:break-all}}footer{{max-width:1100px;margin:24px auto}}</style>
 <main>{deel('krant','Krant')}{deel('collage','Collage')}</main>
-<footer><p>{f'Bezig met de {w.bezig}…' if w.bezig else html.escape(' · '.join(stand))}</p><details><summary>Adres voor het kader</summary><p>Hou dit geheim: wie het kent en op jullie wifi zit, ziet de foto's.</p><code>http://[adres van de Pi]:8321/{html.escape(key)}/kader.png</code></details></footer></html>"""
+<footer><p>{f'Bezig met de {w.bezig}…' if w.bezig else html.escape(' · '.join(stand))}</p><form method=post action='maak?wat=wakker'><button>Kader wakker houden voor onderhoud</button></form><details><summary>Adres voor het kader</summary><p>Hou dit geheim: wie het kent en op jullie wifi zit, ziet de foto's.</p><code>http://[adres van de Pi]:8321/{html.escape(key)}/kader.png</code></details></footer></html>"""
 
 
 if __name__ == "__main__":

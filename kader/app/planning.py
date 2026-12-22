@@ -1,7 +1,7 @@
 """Wat toont het kader wanneer, en hoe lang mag het slapen."""
 from datetime import datetime, time, timedelta
 
-SPELING = timedelta(minutes=10)      # het kader mag tot tien minuten te vroeg wakker worden
+SPELING = timedelta(minutes=3)      # het kader mag een paar minuten te vroeg wakker worden
 
 
 def klok(s):
@@ -22,4 +22,13 @@ def nu_te_tonen(opties, nu):
 def slaap(opties, nu):
     reeks = momenten(opties, nu.date(), nu.tzinfo) + momenten(opties, nu.date() + timedelta(days=1), nu.tzinfo)
     volgende = next(t for t, _ in reeks if t > nu + SPELING)
-    return max(60, int(volgende.timestamp() - nu.timestamp()))
+    s = max(60, int(volgende.timestamp() - nu.timestamp()))
+    # De klok van een slapende chip loopt een paar procent fout. Bij lang slapen meldt het kader zich
+    # daarom iets eerder en slaapt het de korte rest opnieuw, zonder het scherm te verversen.
+    return int(s * .94) if s > 7200 else s
+
+
+def beurt(opties, nu):
+    """Begin van het lopende tijdvak, als herkenningsteken."""
+    reeks = momenten(opties, nu.date() - timedelta(days=1), nu.tzinfo) + momenten(opties, nu.date(), nu.tzinfo)
+    return [t for t, _ in reeks if t - SPELING <= nu][-1].isoformat()

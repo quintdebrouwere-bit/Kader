@@ -107,7 +107,7 @@ def krant(g) -> Image.Image:
     v = Vel(); m = B // 2
     v.regel(m, 143, g["titel"], "titel", 128, 1112)
     v.lijn(174, 8)
-    v.d.text((49, 217), "Ochtendeditie", font=font("vet", 30), fill=ZW, anchor="ls")
+    v.d.text((49, 217), "Batterij laden" if g.get("leeg") else "Ochtendeditie", font=font("vet", 30), fill=ROOD if g.get("leeg") else ZW, anchor="ls")
     v.regel(m, 217, g["datum"], "vet", 30, 560)
     v.d.text((1151, 217), f"Nr. {g['nr']}", font=font("vet", 30), fill=ZW, anchor="rs")
     v.lijn(236)

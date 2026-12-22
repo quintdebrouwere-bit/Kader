@@ -19,6 +19,20 @@ class Maker:
         except Exception: self.g = {}
         self.meldingen = []
 
+    @staticmethod
+    def batterij(volt):
+        """Ruwe schatting voor een lithiumcel in rust."""
+        punten = [(3.3, 0), (3.6, 10), (3.7, 25), (3.8, 50), (3.95, 75), (4.15, 100)]
+        if volt <= 3.3: return 0
+        for (a, pa), (b, pb) in zip(punten, punten[1:]):
+            if volt <= b: return round(pa + (pb - pa) * (volt - a) / (b - a))
+        return 100
+
+    def meld_batterij(self, volt):
+        try: self.ha.zet_sensor("sensor.kader_batterij", self.batterij(volt), dict(friendly_name="Kader batterij", device_class="battery",
+                                unit_of_measurement="%", spanning=round(volt, 2)))
+        except Exception as e: log.warning("batterijstand niet gemeld: %s", e)
+
     def nu(self): return datetime.now(self.tz)
 
     def onthoud(self):
@@ -63,7 +77,8 @@ class Maker:
             titel=o.get("krantentitel", "Mijn krant"), datum=f"{agenda.DAGEN[d.weekday()].capitalize()} {agenda.datum(d)} {d.year}",
             nr=d.timetuple().tm_yday, weekdag=agenda.DAGEN[d.weekday()], dag=d.day, maand=agenda.MAANDEN[d.month - 1],
             kop=kop, onder=onder, weer=uren, spreuk=bronnen.spreuk(d, uren, self.g), zon=zon, strip=strip, foto=foto,
-            vakjes=agenda.vakjes(items, d), nieuws=nieuws))
+            vakjes=agenda.vakjes(items, d), nieuws=nieuws,
+            leeg=bool(self.g.get("volt")) and self.batterij(self.g["volt"]) <= 15))
         self.bewaar("krant", q)
         self.g.setdefault("titels", []).extend(t for _, _, t in nieuws)
         if s: self.g.setdefault("xkcd", []).append(s["nr"])
