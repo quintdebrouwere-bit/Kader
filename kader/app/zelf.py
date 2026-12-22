@@ -51,6 +51,15 @@ class Zelf:
         for oud in self.uploads()[BEWAAR:]: oud["pad"].unlink(missing_ok=True)
         return i
 
+    def verwijder(self, ids):
+        """Enkel foto's die van een gsm toegevoegd zijn; het gedeelde album blijft onaangeroerd."""
+        eigen = {f["id"]: f["pad"] for f in self.uploads()}
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids): raise Fout("Kies eerst een foto.")
+        if not all(i in eigen or i.startswith("u") for i in ids): raise Fout("Foto's uit het album haal je weg op je iPhone.")
+        for i in ids:
+            if i in eigen: eigen[i].unlink(missing_ok=True); self.gez.pop(i, None)
+        self.ruim_op()
+
     def ruim_op(self):
         leven = {"".join(c for c in f["id"] if c.isalnum())[:64] for f in self.fotos()}
         for p in self.cache.iterdir():
@@ -58,7 +67,7 @@ class Zelf:
 
     def lijst(self):
         m = self.m; e = self.actief()
-        return dict(fotos=[f["id"] for f in self.fotos()], actief=bool(e), gezien=bool(e) and self.gezien(),
+        return dict(fotos=[f["id"] for f in self.fotos()], eigen=[f["id"] for f in self.uploads()], actief=bool(e), gezien=bool(e) and self.gezien(),
                     ontwerp=e["ontwerp"] if e else None, volgende=planning.volgende_beurt(m.o, m.nu()).strftime("%H.%M"))
 
     def voorstel(self, ids):

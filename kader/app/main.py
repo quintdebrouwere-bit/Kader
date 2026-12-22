@@ -121,7 +121,7 @@ def server(w, key, poort, ingress):
         def do_POST(self):
             if not ingress or self.client_address[0] not in INGRESS: return self.stuur(403, "text/plain", "nee")
             pad = urlparse(self.path).path
-            if pad in ("/upload", "/voorstel", "/eigen", "/stop"): return self.zelf(pad)
+            if pad in ("/upload", "/voorstel", "/eigen", "/stop", "/verwijder"): return self.zelf(pad)
             wat = parse_qs(urlparse(self.path).query).get("wat", [""])[0]
             if wat == "wakker": m.g["wakker"] = True; m.onthoud()
             elif wat in ("krant", "collage"): w.start(wat)
@@ -138,6 +138,7 @@ def server(w, key, poort, ingress):
                 if pad == "/stop": m.zelf.stop(); return self.json({})
                 d = json.loads(ruw)
                 if not isinstance(d, dict): raise Fout("Ongeldige vraag.")
+                if pad == "/verwijder": m.zelf.verwijder(d.get("ids")); return self.json(m.zelf.lijst())
                 if pad == "/voorstel": return self.json(m.zelf.voorstel(d.get("ids")))
                 with w.slot: m.zelf.zet(d)
                 self.json(m.zelf.lijst())
