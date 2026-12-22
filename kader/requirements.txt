@@ -1,0 +1,7 @@
+astral==3.2
+defusedxml==0.7.1
+numpy
+opencv-python-headless==5.0.0.93
+Pillow>=12,<14
+requests==2.34.2
+tzdata

@@ -1,0 +1,117 @@
+import hmac, html, json, logging, secrets, threading, time
+from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+import planning
+from ha import HA
+from maken import Maker
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("kader")
+INGRESS = {"172.30.32.2", "127.0.0.1"}
+
+
+def sleutel(opties, data):
+    if opties.get("sleutel"): return opties["sleutel"]
+    p = Path(data) / "sleutel"
+    if not p.exists(): p.write_text(secrets.token_urlsafe(18)); p.chmod(0o600)
+    return p.read_text().strip()
+
+
+class Werk:
+    """Een taak tegelijk; de planner en de knoppen gebruiken dezelfde rij."""
+    def __init__(self, m): self.m, self.slot, self.bezig = m, threading.Lock(), None
+
+    def doe(self, wat):
+        with self.slot:
+            self.bezig = wat
+            try: getattr(self.m, wat)()
+            except Exception: log.exception("%s maken mislukt", wat)
+            finally: self.bezig = None
+
+    def start(self, wat):
+        if self.bezig: return False
+        threading.Thread(target=self.doe, args=(wat,), daemon=True).start(); return True
+
+
+def planner(w):
+    m, gedaan = w.m, set()
+    for wat in ("krant", "collage"):
+        if not (m.data / f"{wat}.png").exists(): w.doe(wat)
+    begin = m.nu()
+    while True:
+        nu = m.nu()
+        for t, wat in planning.momenten(m.o, nu.date(), nu.tzinfo):
+            klaar = t - timedelta(minutes=25 if wat == "krant" else 15)      # ruim op tijd, ook als Gemini hapert
+            if klaar <= nu < t + timedelta(hours=1) and klaar > begin and (t, wat) not in gedaan:
+                gedaan.add((t, wat)); w.doe(wat)
+        time.sleep(20)
+
+
+def server(w, key, poort, ingress):
+    m = w.m
+
+    class V(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass      # adres bevat de sleutel: nooit loggen
+        def stuur(self, code, soort, body):
+            b = body if isinstance(body, bytes) else body.encode()
+            self.send_response(code); self.send_header("Content-Type", soort); self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-store"); self.send_header("X-Content-Type-Options", "nosniff"); self.end_headers()
+            if self.command != "HEAD": self.wfile.write(b)
+
+        def bestand(self, naam):
+            p = m.data / naam
+            self.stuur(200, "image/png", p.read_bytes()) if p.is_file() else self.stuur(404, "text/plain", "nog niet klaar")
+
+        def do_GET(self):
+            pad = urlparse(self.path).path
+            if ingress:
+                if self.client_address[0] not in INGRESS: return self.stuur(403, "text/plain", "nee")
+                if pad.strip("/") in ("krant.png", "collage.png"): return self.bestand(pad.strip("/").replace(".png", "_voorbeeld.png"))
+                if pad == "/": return self.stuur(200, "text/html; charset=utf-8", pagina(m, w, key))
+                return self.stuur(404, "text/plain", "niet gevonden")
+            deel = pad.strip("/").split("/")
+            if len(deel) != 2 or not hmac.compare_digest(deel[0].encode(), key.encode()): return self.stuur(404, "text/plain", "niet gevonden")
+            nu = m.nu()
+            if deel[1] == "slaap": return self.stuur(200, "text/plain", str(planning.slaap(m.o, nu)))
+            if deel[1] == "kader.png":
+                wat = planning.nu_te_tonen(m.o, nu)
+                # een krant van gisteren is erger dan een collage
+                if wat == "krant" and (m.g.get("krant") or "")[:10] != nu.date().isoformat() and (m.data / "collage.png").exists(): wat = "collage"
+                if not (m.data / f"{wat}.png").exists(): wat = "krant" if wat == "collage" else "collage"
+                return self.bestand(f"{wat}.png")
+            self.stuur(404, "text/plain", "niet gevonden")
+        do_HEAD = do_GET
+
+        def do_POST(self):
+            if not ingress or self.client_address[0] not in INGRESS: return self.stuur(403, "text/plain", "nee")
+            wat = parse_qs(urlparse(self.path).query).get("wat", [""])[0]
+            if wat not in ("krant", "collage"): return self.stuur(400, "text/plain", "onbekend")
+            w.start(wat); self.send_response(303); self.send_header("Location", "./"); self.send_header("Content-Length", "0"); self.end_headers()
+
+    ThreadingHTTPServer(("0.0.0.0", poort), V).serve_forever()
+
+
+def pagina(m, w, key):
+    v = int(time.time())
+    def deel(wat, titel):
+        t = (m.g.get(wat) or "")[:16].replace("T", " om ")
+        beeld = f"<img src='{wat}.png?{v}' alt='{titel}'>" if (m.data / f"{wat}_voorbeeld.png").exists() else "<p>Nog niet gemaakt.</p>"
+        return f"<section><h2>{titel}</h2><p>{t or '&nbsp;'}</p>{beeld}<form method=post action='maak?wat={wat}'><button>Maak opnieuw</button></form></section>"
+    from collage import MODEL
+    stand = [f"{len(m.fotos())} foto's in het album", "gezichtsherkenning " + ("actief" if MODEL.exists() else "niet beschikbaar"),
+             f"nu op het kader: {planning.nu_te_tonen(m.o, m.nu())}"] + m.meldingen
+    ververs = "<meta http-equiv=refresh content=5>" if w.bezig else ""
+    return f"""<!doctype html><html lang=nl><meta charset=utf-8><meta name=viewport content='width=device-width'>{ververs}<title>Kader</title>
+<style>body{{font:16px/1.5 system-ui;margin:0;padding:16px;background:#f3f1ec;color:#222}}main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px;max-width:1100px;margin:auto}}img{{width:100%;border:10px solid #fff;box-shadow:0 2px 14px #0003;box-sizing:border-box}}h2{{margin:0}}p{{margin:4px 0 10px}}button{{font:inherit;padding:10px 18px;margin-top:12px;border:0;border-radius:8px;background:#222;color:#fff}}code{{word-break:break-all}}footer{{max-width:1100px;margin:24px auto}}</style>
+<main>{deel('krant','Krant')}{deel('collage','Collage')}</main>
+<footer><p>{f'Bezig met de {w.bezig}…' if w.bezig else html.escape(' · '.join(stand))}</p><details><summary>Adres voor het kader</summary><p>Hou dit geheim: wie het kent en op jullie wifi zit, ziet de foto's.</p><code>http://[adres van de Pi]:8321/{html.escape(key)}/kader.png</code></details></footer></html>"""
+
+
+if __name__ == "__main__":
+    opties = json.loads(Path("/data/options.json").read_text("utf-8"))
+    m = Maker(opties, HA()); w = Werk(m); key = sleutel(opties, m.data)
+    threading.Thread(target=planner, args=(w,), daemon=True).start()
+    threading.Thread(target=server, args=(w, key, 8099, True), daemon=True).start()
+    server(w, key, 8321, False)
