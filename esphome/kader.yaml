@@ -40,13 +40,12 @@ deep_sleep:
   id: slaap
   run_duration: 6min     # noodrem: hangt er iets, dan slaapt het kader toch
   sleep_duration: 60min
-  wakeup_pin:
-    number: GPIO4        # witte knop achteraan
-    inverted: true
-    mode:
-      input: true
-      pullup: true
-  wakeup_pin_mode: IGNORE
+  esp32_ext1_wakeup:     # elke knop, vooraan of achteraan, geeft een nieuwe collage
+    pins:
+      - number: GPIO3
+      - number: GPIO4
+      - number: GPIO5
+    mode: ANY_LOW
 
 globals:
   - id: getoond          # wat er nu op het scherm staat; blijft bewaard tijdens het slapen
@@ -132,7 +131,7 @@ script:
     then:
       - http_request.get:
           url: !lambda |-
-            bool knop = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0 && id(poging) == 0;
+            bool knop = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 && id(poging) == 0;
             return str_sprintf("${adres}/stand?v=%.2f&knop=%d", id(volt).state, knop ? 1 : 0);
           capture_response: true
           max_response_buffer_size: 256
