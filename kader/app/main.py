@@ -6,9 +6,11 @@ from urllib.parse import parse_qs, urlparse
 import planning
 from ha import HA
 from maken import Maker
+from zelf import MAX_UPLOAD, Fout, Zelf
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("kader")
+SCHIK = Path(__file__).parent / "schik.html"
 INGRESS = {"172.30.32.2", "127.0.0.1"}
 
 
@@ -21,7 +23,7 @@ def sleutel(opties, data):
 
 class Werk:
     """Een taak tegelijk; de planner en de knoppen gebruiken dezelfde rij."""
-    def __init__(self, m): self.m, self.slot, self.bezig = m, threading.Lock(), None
+    def __init__(self, m): self.m, self.slot, self.bezig = m, threading.Lock(), None; m.zelf = Zelf(m)
 
     def doe(self, wat):
         with self.slot:
@@ -51,6 +53,7 @@ def planner(w):
 
 def te_tonen(m):
     """Naam van het bestand dat nu op het kader hoort."""
+    if m.zelf.actief(): return "eigen"
     nu = m.nu(); wat = planning.nu_te_tonen(m.o, nu)
     if m.g.get("handmatig") == planning.beurt(m.o, nu): wat = "collage"       # iemand drukte op de knop
     # een krant van gisteren is erger dan een collage
@@ -67,11 +70,13 @@ def stand(m, w, vraag):
             m.g["volt"] = round(volt, 2); m.g["gezien"] = m.nu().isoformat(); m.onthoud()
             m.meld_batterij(volt)
     except ValueError: pass
-    if vraag.get("knop") == ["1"]:
-        w.doe("collage"); m.g["handmatig"] = planning.beurt(m.o, m.nu()); m.onthoud()
+    # een zelfgemaakte collage die nog niet op het scherm stond gaat voor; daarna geeft de knop een nieuwe gewone
+    if vraag.get("knop") == ["1"] and not (m.zelf.actief() and not m.zelf.gezien()):
+        m.zelf.stop(); w.doe("collage"); m.g["handmatig"] = planning.beurt(m.o, m.nu()); m.onthoud()
     wat = te_tonen(m); p = m.data / f"{wat}.png"
     teken = f"{wat}-{int(p.stat().st_mtime)}" if p.exists() else "niets"
     slaap = planning.slaap(m.o, m.nu())
+    if m.g.get("op_kader") != teken: m.g["op_kader"] = teken; m.onthoud()
     if m.g.pop("wakker", None): m.onthoud(); slaap = 0
     return f"{teken} {slaap}"
 
@@ -81,10 +86,11 @@ def server(w, key, poort, ingress):
 
     class V(BaseHTTPRequestHandler):
         def log_message(self, *a): pass      # adres bevat de sleutel: nooit loggen
-        def stuur(self, code, soort, body):
+        def json(self, d, code=200): self.stuur(code, "application/json", json.dumps(d))
+        def stuur(self, code, soort, body, bewaar="no-store"):
             b = body if isinstance(body, bytes) else body.encode()
             self.send_response(code); self.send_header("Content-Type", soort); self.send_header("Content-Length", str(len(b)))
-            self.send_header("Cache-Control", "no-store"); self.send_header("X-Content-Type-Options", "nosniff"); self.end_headers()
+            self.send_header("Cache-Control", bewaar); self.send_header("X-Content-Type-Options", "nosniff"); self.end_headers()
             if self.command != "HEAD": self.wfile.write(b)
 
         def bestand(self, naam):
@@ -95,8 +101,15 @@ def server(w, key, poort, ingress):
             pad = urlparse(self.path).path
             if ingress:
                 if self.client_address[0] not in INGRESS: return self.stuur(403, "text/plain", "nee")
-                if pad.strip("/") in ("krant.png", "collage.png"): return self.bestand(pad.strip("/").replace(".png", "_voorbeeld.png"))
-                if pad == "/": return self.stuur(200, "text/html; charset=utf-8", pagina(m, w, key))
+                deel = pad.strip("/").split("/")
+                try:
+                    if pad == "/": return self.stuur(200, "text/html; charset=utf-8", SCHIK.read_bytes())
+                    if pad == "/fotos.json": return self.json(m.zelf.lijst())
+                    if len(deel) == 2 and deel[0] in ("klein", "groot"): return self.stuur(200, "image/jpeg", m.zelf.verkleind(deel[1], deel[0]), "private, max-age=86400")
+                except Fout as e: return self.stuur(404, "text/plain; charset=utf-8", str(e))
+                except Exception: log.exception("pagina"); return self.stuur(500, "text/plain", "mislukt")
+                if pad.strip("/") in ("krant.png", "collage.png", "eigen.png"): return self.bestand(pad.strip("/").replace(".png", "_voorbeeld.png"))
+                if pad == "/beheer": return self.stuur(200, "text/html; charset=utf-8", pagina(m, w, key))
                 return self.stuur(404, "text/plain", "niet gevonden")
             deel = pad.strip("/").split("/")
             if len(deel) != 2 or not hmac.compare_digest(deel[0].encode(), key.encode()): return self.stuur(404, "text/plain", "niet gevonden")
@@ -107,11 +120,29 @@ def server(w, key, poort, ingress):
 
         def do_POST(self):
             if not ingress or self.client_address[0] not in INGRESS: return self.stuur(403, "text/plain", "nee")
+            pad = urlparse(self.path).path
+            if pad in ("/upload", "/voorstel", "/eigen", "/stop"): return self.zelf(pad)
             wat = parse_qs(urlparse(self.path).query).get("wat", [""])[0]
             if wat == "wakker": m.g["wakker"] = True; m.onthoud()
             elif wat in ("krant", "collage"): w.start(wat)
             else: return self.stuur(400, "text/plain", "onbekend")
-            self.send_response(303); self.send_header("Location", "./"); self.send_header("Content-Length", "0"); self.end_headers()
+            self.send_response(303); self.send_header("Location", "./beheer"); self.send_header("Content-Length", "0"); self.end_headers()
+
+        def zelf(self, pad):
+            try:
+                n = int(self.headers.get("Content-Length") or -1)
+                if not 0 <= n <= (MAX_UPLOAD if pad == "/upload" else 20_000):
+                    self.close_connection = True; raise Fout("Die foto is te groot.")
+                ruw = self.rfile.read(n)
+                if pad == "/upload": return self.json(dict(id=m.zelf.bewaar(ruw)))
+                if pad == "/stop": m.zelf.stop(); return self.json({})
+                d = json.loads(ruw)
+                if not isinstance(d, dict): raise Fout("Ongeldige vraag.")
+                if pad == "/voorstel": return self.json(m.zelf.voorstel(d.get("ids")))
+                with w.slot: m.zelf.zet(d)
+                self.json(m.zelf.lijst())
+            except (Fout, json.JSONDecodeError, UnicodeDecodeError) as e: self.json(dict(fout=str(e) if isinstance(e, Fout) else "Ongeldige vraag."), 400)
+            except Exception: log.exception("eigen collage"); self.json(dict(fout="Er ging iets mis. Probeer het nog eens."), 500)
 
     ThreadingHTTPServer(("0.0.0.0", poort), V).serve_forever()
 
@@ -131,7 +162,7 @@ def pagina(m, w, key):
     ververs = "<meta http-equiv=refresh content=5>" if w.bezig else ""
     return f"""<!doctype html><html lang=nl><meta charset=utf-8><meta name=viewport content='width=device-width'>{ververs}<title>Kader</title>
 <style>body{{font:16px/1.5 system-ui;margin:0;padding:16px;background:#f3f1ec;color:#222}}main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px;max-width:1100px;margin:auto}}img{{width:100%;border:10px solid #fff;box-shadow:0 2px 14px #0003;box-sizing:border-box}}h2{{margin:0}}p{{margin:4px 0 10px}}button{{font:inherit;padding:10px 18px;margin-top:12px;border:0;border-radius:8px;background:#222;color:#fff}}code{{word-break:break-all}}footer{{max-width:1100px;margin:24px auto}}</style>
-<main>{deel('krant','Krant')}{deel('collage','Collage')}</main>
+<p style='max-width:1100px;margin:0 auto 16px'><a href='./'>Terug naar zelf een collage maken</a></p><main>{deel('krant','Krant')}{deel('collage','Collage')}</main>
 <footer><p>{f'Bezig met de {w.bezig}…' if w.bezig else html.escape(' · '.join(stand))}</p><form method=post action='maak?wat=wakker'><button>Kader wakker houden voor onderhoud</button></form><details><summary>Adres voor het kader</summary><p>Hou dit geheim: wie het kent en op jullie wifi zit, ziet de foto's.</p><code>http://[adres van de Pi]:8321/{html.escape(key)}/kader.png</code></details></footer></html>"""
 
 

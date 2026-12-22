@@ -32,3 +32,13 @@ def beurt(opties, nu):
     """Begin van het lopende tijdvak, als herkenningsteken."""
     reeks = momenten(opties, nu.date() - timedelta(days=1), nu.tzinfo) + momenten(opties, nu.date(), nu.tzinfo)
     return [t for t, _ in reeks if t - SPELING <= nu][-1].isoformat()
+
+
+def volgende_krant(opties, nu):
+    reeks = momenten(opties, nu.date(), nu.tzinfo) + momenten(opties, nu.date() + timedelta(days=1), nu.tzinfo)
+    return next(t for t, w in reeks if w == "krant" and t > nu + SPELING)
+
+
+def volgende_beurt(opties, nu):
+    reeks = momenten(opties, nu.date(), nu.tzinfo) + momenten(opties, nu.date() + timedelta(days=1), nu.tzinfo)
+    return next(t for t, _ in reeks if t > nu + SPELING)

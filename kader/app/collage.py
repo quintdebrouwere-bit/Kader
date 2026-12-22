@@ -103,6 +103,31 @@ def beste_indeling(fotos):
     return best[1]
 
 
+def voorstel(fotos):
+    """Alle indelingen, beste eerst, met per foto en vak het middelpunt van de mooiste uitsnede."""
+    uit = []
+    for vak in INDELING[len(fotos)]:
+        tabel = [[uitsnede(b, h, v[2], v[3], g) for v in vak] for b, h, g in fotos]
+        k, orde = min((sum(tabel[f][j][1] for j, f in enumerate(p)), p) for p in itertools.permutations(range(len(vak))))
+        uit.append((k, dict(vakken=vak, orde=list(orde), midden=[[((d[0] + d[2]) / 2 / b, (d[1] + d[3]) / 2 / h) for d, _ in rij]
+                                                                for rij, (b, h, _) in zip(tabel, fotos)])))
+    return [u for _, u in sorted(uit, key=lambda x: x[0])]
+
+
+def schik(delen):
+    """Zelf geschikte collage. delen: lijst (foto, vak, cx, cy, zoom); zoom 0 toont de hele foto."""
+    vel = Image.new("RGB", (B, H), "white")
+    for im, (x, y, b, h), cx, cy, zoom in delen:
+        if zoom == 0:
+            d = ImageOps.contain(im, (b, h), Image.LANCZOS); x += (b - d.width) // 2; y += (h - d.height) // 2
+        else:
+            f = min(im.width / b, im.height / h) / zoom; cw, ch = b * f, h * f
+            l = min(max(cx * im.width - cw / 2, 0), im.width - cw); t = min(max(cy * im.height - ch / 2, 0), im.height - ch)
+            d = im.resize((b, h), Image.LANCZOS, box=(l, t, l + cw, t + ch))
+        vel.paste(d.point([round(255 * (i / 255) ** .8) for i in range(256)] * 3), (x, y))
+    return vel
+
+
 def album(map_):
     """Foto's die nu in het album staan, uit index.json van de albumintegratie."""
     map_ = Path(map_)

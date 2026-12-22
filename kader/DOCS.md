@@ -10,6 +10,12 @@ Maakt elke ochtend een krant en later op de dag een fotocollage voor een e-paper
 - `fotomap`: de map van Shared Album Mgmt binnen de mediamap.
 - `sleutel`: leeg laten; de app maakt er zelf een.
 
+## Zelf een collage maken
+
+Zet bij de app "Tonen in zijbalk" aan. Op de pagina Kader kies je 1 tot 6 foto's (uit het album of van je gsm), schik je ze en zet je ze op het kader.
+Ze blijven staan tot de volgende krant. Foto's van je gsm komen niet in de gewone collages; de laatste 60 worden bewaard.
+Onderaan die pagina staat "Beheer", met de krant, de collage en het adres voor het kader. Elke gebruiker van Home Assistant kan de pagina openen.
+
 ## Privacy
 
 - Gemini krijgt enkel openbare nieuwstitels en geeft enkel nummers terug. Geen agenda, geen foto's.
