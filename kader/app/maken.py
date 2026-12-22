@@ -4,7 +4,7 @@ import json, logging, os, random
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
-import agenda, bronnen, collage
+import agenda, bronnen, collage, planning
 from tekenen import INKT, PUUR, krant_inkt, krantenfoto, met_palet
 
 log = logging.getLogger("kader")
