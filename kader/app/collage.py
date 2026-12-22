@@ -92,6 +92,9 @@ def uitsnede(bw, bh, vw, vh, gez):
     return (x, y, x + cw, y + ch), kost
 
 
+def binnen(im, d): return max(0, d[0]), max(0, d[1]), min(im.width, d[2]), min(im.height, d[3])
+
+
 def beste_indeling(fotos):
     """fotos: lijst (b, h, gezichten). Probeert alle indelingen en volgordes."""
     best = None
@@ -123,8 +126,9 @@ def schik(delen):
             d = ImageOps.contain(im, (b, h), Image.LANCZOS); x += (b - d.width) // 2; y += (h - d.height) // 2
         else:
             f = min(im.width / b, im.height / h) / zoom; cw, ch = b * f, h * f
-            l = min(max(cx * im.width - cw / 2, 0), im.width - cw); t = min(max(cy * im.height - ch / 2, 0), im.height - ch)
-            d = im.resize((b, h), Image.LANCZOS, box=(l, t, l + cw, t + ch))
+            # afronding mag de uitsnede nooit net buiten de foto duwen
+            l = max(0, min(cx * im.width - cw / 2, im.width - cw)); t = max(0, min(cy * im.height - ch / 2, im.height - ch))
+            d = im.resize((b, h), Image.LANCZOS, box=(l, t, min(im.width, l + cw), min(im.height, t + ch)))
         vel.paste(d, (x, y))
     return vel
 
@@ -178,7 +182,7 @@ def maak(fotos, zoek=gezichten):
     if not open_: return None
     vel = Image.new("RGB", (B, H), "white")
     for (im, _), ((x, y, b, h), doos) in zip(open_, beste_indeling([(i.width, i.height, g) for i, g in open_])):
-        d = im.resize((b, h), Image.LANCZOS, box=doos)
+        d = im.resize((b, h), Image.LANCZOS, box=binnen(im, doos))
         vel.paste(d, (x, y))
     return vel
 
@@ -212,7 +216,7 @@ def kleurproef(im, gez):
     vel = Image.new("P", (B, H), 1)
     for nr, (x, y, b, h) in zip((1, 3, 2, 4), INDELING[4][2]):
         doos, _ = uitsnede(im.width, im.height, b, h, gez)
-        vel.paste(collage_inkt(im.resize((b, h), Image.LANCZOS, box=doos), nr), (x, y))
+        vel.paste(collage_inkt(im.resize((b, h), Image.LANCZOS, box=binnen(im, doos)), nr), (x, y))
         d = ImageDraw.Draw(vel); d.rectangle((x, y, x + 90, y + 100), fill=1)
         d.fontmode = "1"; d.text((x + 42, y + 48), str(nr), font=font("vet", 84), fill=0, anchor="mm")
     return vel
