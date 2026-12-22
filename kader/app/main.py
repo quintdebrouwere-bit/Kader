@@ -25,16 +25,16 @@ class Werk:
     """Een taak tegelijk; de planner en de knoppen gebruiken dezelfde rij."""
     def __init__(self, m): self.m, self.slot, self.bezig = m, threading.Lock(), None; m.zelf = Zelf(m)
 
-    def doe(self, wat):
+    def doe(self, wat, *wie):
         with self.slot:
             self.bezig = wat
-            try: getattr(self.m, wat)()
+            try: getattr(self.m, wat)(*wie)
             except Exception: log.exception("%s maken mislukt", wat)
             finally: self.bezig = None
 
-    def start(self, wat):
+    def start(self, wat, *wie):
         if self.bezig: return False
-        threading.Thread(target=self.doe, args=(wat,), daemon=True).start(); return True
+        threading.Thread(target=self.doe, args=(wat, *wie), daemon=True).start(); return True
 
 
 def planner(w):
@@ -124,7 +124,8 @@ def server(w, key, poort, ingress):
             if pad in ("/upload", "/voorstel", "/eigen", "/stop", "/verwijder"): return self.zelf(pad)
             wat = parse_qs(urlparse(self.path).query).get("wat", [""])[0]
             if wat == "wakker": m.g["wakker"] = True; m.onthoud()
-            elif wat in ("krant", "collage"): w.start(wat)
+            elif wat in ("krant", "collage", "kleurproef"): w.start(wat)
+            elif wat in ("kleur1", "kleur2", "kleur3", "kleur4"): w.start("kies_kleur", int(wat[-1]))
             else: return self.stuur(400, "text/plain", "onbekend")
             self.send_response(303); self.send_header("Location", "./beheer"); self.send_header("Content-Length", "0"); self.end_headers()
 
@@ -160,11 +161,13 @@ def pagina(m, w, key):
     if m.g.get("volt"): stand.append(f"batterij {m.batterij(m.g['volt'])}%, kader laatst gezien {m.g['gezien'][:16].replace('T', ' om ')}")
     if m.g.get("wakker"): stand.append("het kader blijft bij de volgende controle een half uur wakker")
     stand += m.meldingen
+    from collage import KLEUREN
+    kleur = "".join(f"<form method=post action='maak?wat=kleur{n}' style='display:inline-block;margin-right:8px'><button{' style=background:#24594e' if n == m.g.get('kleur', 2) else ''}>{n} {k[0]}</button></form>" for n, k in KLEUREN.items())
     ververs = "<meta http-equiv=refresh content=5>" if w.bezig else ""
     return f"""<!doctype html><html lang=nl><meta charset=utf-8><meta name=viewport content='width=device-width'>{ververs}<title>Kader</title>
 <style>body{{font:16px/1.5 system-ui;margin:0;padding:16px;background:#f3f1ec;color:#222}}main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px;max-width:1100px;margin:auto}}img{{width:100%;border:10px solid #fff;box-shadow:0 2px 14px #0003;box-sizing:border-box}}h2{{margin:0}}p{{margin:4px 0 10px}}button{{font:inherit;padding:10px 18px;margin-top:12px;border:0;border-radius:8px;background:#222;color:#fff}}code{{word-break:break-all}}footer{{max-width:1100px;margin:24px auto}}</style>
 <p style='max-width:1100px;margin:0 auto 16px'><a href='./'>Terug naar zelf een collage maken</a></p><main>{deel('krant','Krant')}{deel('collage','Collage')}</main>
-<footer><p>{f'Bezig met de {w.bezig}…' if w.bezig else html.escape(' · '.join(stand))}</p><form method=post action='maak?wat=wakker'><button>Kader wakker houden voor onderhoud</button></form><details><summary>Adres voor het kader</summary><p>Hou dit geheim: wie het kent en op jullie wifi zit, ziet de foto's.</p><code>http://[adres van de Pi]:8321/{html.escape(key)}/kader.png</code></details></footer></html>"""
+<footer><p>{f'Even bezig…' if w.bezig else html.escape(' · '.join(stand))}</p><h2>Kleuren van de foto's</h2><p>De kleurproef toont vier versies van dezelfde foto op het kader. Druk daarna op een knop van het kader en kies hier het mooiste nummer.</p><form method=post action='maak?wat=kleurproef'><button>Maak een kleurproef</button></form>{kleur}<h2 style='margin-top:24px'>Onderhoud</h2><form method=post action='maak?wat=wakker'><button>Kader wakker houden voor onderhoud</button></form><details><summary>Adres voor het kader</summary><p>Hou dit geheim: wie het kent en op jullie wifi zit, ziet de foto's.</p><code>http://[adres van de Pi]:8321/{html.escape(key)}/kader.png</code></details></footer></html>"""
 
 
 if __name__ == "__main__":

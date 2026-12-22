@@ -100,6 +100,24 @@ class Maker:
         im = collage.open_foto(f[0]["pad"]); doos, _ = collage.uitsnede(im.width, im.height, 640, 450, collage.gezichten(im))
         return krantenfoto(im.crop([round(v) for v in doos]), (640, 450))
 
+    def kleurproef(self):
+        beste = None
+        for f in sorted(self.fotos(), key=lambda f: f["wanneer"], reverse=True)[:12]:
+            try: im = collage.open_foto(f["pad"]); gez = collage.gezichten(im)
+            except Exception as e: log.warning("foto overgeslagen: %s", e); continue
+            groot = max((h for *_, h in gez or []), default=0); punt = groot if groot < .45 else .1
+            if beste is None or punt > beste[0]: beste = (punt, f, gez)
+        if beste is None: return False
+        self.bewaar("eigen", collage.kleurproef(collage.open_foto(beste[1]["pad"]), beste[2]))
+        self.g["eigen"] = dict(tot=planning.volgende_krant(self.o, self.nu()).isoformat(), ontwerp=None, proef=True); self.onthoud()
+        log.info("kleurproef klaar"); return True
+
+    def kies_kleur(self, nr):
+        self.g["kleur"] = nr; e = self.g.get("eigen") or {}
+        if e.get("proef"): self.g.pop("eigen")
+        elif self.zelf.actief(): self.zelf.zet(e["ontwerp"])
+        self.onthoud(); self.collage()
+
     def collage(self):
         alle = self.fotos(); n = max(1, min(6, int(self.o.get("fotos_per_collage", 4))))
         if not alle:
@@ -113,7 +131,7 @@ class Maker:
         gekozen = collage.kies(alle, min(n, len(alle)), teller, self.nu())
         vel = collage.maak(gekozen)
         if vel is None: return False
-        self.bewaar("collage", collage.collage_inkt(vel))
+        self.bewaar("collage", collage.collage_inkt(vel, self.g.get("kleur", 2)))
         for f in gekozen: teller[f["id"]] += 1
         self.g["collage"] = self.nu().isoformat(); self.onthoud()
         log.info("collage klaar met %d foto's", len(gekozen)); return True

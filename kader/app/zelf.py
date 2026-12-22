@@ -95,7 +95,7 @@ class Zelf:
         except (KeyError, TypeError, ValueError, OverflowError): raise Fout("Er ging iets mis met de indeling.")
         m = self.m
         vel = collage.schik([(collage.open_foto(self.zoek(x["id"])["pad"]), v, x["cx"], x["cy"], x["zoom"]) for x, v in zip(uit, vakken)])
-        m.bewaar("eigen", collage.collage_inkt(vel))
+        m.bewaar("eigen", collage.collage_inkt(vel, m.g.get("kleur", 2)))
         m.g["eigen"] = dict(tot=planning.volgende_krant(m.o, m.nu()).isoformat(), ontwerp=dict(vakken=vakken, delen=uit)); m.onthoud()
         self.ruim_op(); log.info("eigen collage klaar met %d foto's", len(uit))
 

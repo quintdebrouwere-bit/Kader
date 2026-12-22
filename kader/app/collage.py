@@ -1,10 +1,11 @@
 """Kiest foto's, zoekt gezichten en maakt een collage waarop niemand wordt afgesneden."""
 from __future__ import annotations
 import itertools, json, logging, random
+import numpy as np
 from datetime import datetime
 from pathlib import Path
-from PIL import Image, ImageEnhance, ImageOps
-from tekenen import B, H, naar_inkt
+from PIL import Image, ImageDraw, ImageOps
+from tekenen import B, H, INKT, font
 
 log = logging.getLogger("kader")
 R = 20                                     # rand en tussenruimte
@@ -124,7 +125,7 @@ def schik(delen):
             f = min(im.width / b, im.height / h) / zoom; cw, ch = b * f, h * f
             l = min(max(cx * im.width - cw / 2, 0), im.width - cw); t = min(max(cy * im.height - ch / 2, 0), im.height - ch)
             d = im.resize((b, h), Image.LANCZOS, box=(l, t, l + cw, t + ch))
-        vel.paste(d.point([round(255 * (i / 255) ** .8) for i in range(256)] * 3), (x, y))
+        vel.paste(d, (x, y))
     return vel
 
 
@@ -178,9 +179,40 @@ def maak(fotos, zoek=gezichten):
     vel = Image.new("RGB", (B, H), "white")
     for (im, _), ((x, y, b, h), doos) in zip(open_, beste_indeling([(i.width, i.height, g) for i, g in open_])):
         d = im.resize((b, h), Image.LANCZOS, box=doos)
-        vel.paste(d.point([round(255 * (i / 255) ** .8) for i in range(256)] * 3), (x, y))
+        vel.paste(d, (x, y))
     return vel
 
 
-def collage_inkt(vel):
-    return naar_inkt(ImageEnhance.Color(ImageEnhance.Contrast(vel).enhance(1.1)).enhance(1.25), True)
+# naam: (macht waarin gerasterd wordt, verzadiging, contrast, donkerder)
+KLEUREN = {1: ("natuurlijk", 2.2, 1.3, .3, 0), 2: ("levendig", 2.2, 1.6, .6, .1),
+           3: ("krachtig", 2.2, 1.8, .8, .2), 4: ("diep", 2.2, 1.7, .6, .45)}
+
+
+def collage_inkt(vel, kleur=2):
+    """Foto's naar de zes inkten. Het oog mengt licht, geen sRGB-getallen; daarom gebeurt het rasteren in
+    (bijna) lineair licht. Anders worden middentonen op papier veel te bleek."""
+    _, macht, verz, contrast, donker = KLEUREN.get(kleur, KLEUREN[2])
+    inkt = np.array(INKT, np.float32) / 255
+    zw, wi = float(inkt[0].mean()), float(inkt[1].mean())
+    a = np.asarray(vel.convert("RGB"), np.float32) / 255
+    e = np.empty(a.shape, np.uint8)
+    for y in range(0, a.shape[0], 200):                       # in stroken: spaart geheugen op de Pi
+        s = a[y:y + 200]; l = (s @ np.array([.2126, .7152, .0722], np.float32))[..., None]
+        d = ((1 - contrast) * l + contrast * l * l * (3 - 2 * l)).clip(0, 1) ** (1 + donker)
+        s = (d + (s - l) * verz).clip(0, 1)
+        e[y:y + 200] = (zw + s * (wi - zw)) ** macht * 255 + .5
+    p = Image.new("P", (1, 1)); k = (inkt ** macht * 255 + .5).astype(int).tolist()
+    p.putpalette([v for c in k for v in c] + k[0] * 250)
+    q = Image.fromarray(e).quantize(palette=p, dither=Image.Dither.FLOYDSTEINBERG)
+    return q.point([i if i < 6 else 0 for i in range(256)])
+
+
+def kleurproef(im, gez):
+    """Vier keer dezelfde foto, elk met een ander kleurrecept en een nummer."""
+    vel = Image.new("P", (B, H), 1)
+    for nr, (x, y, b, h) in zip((1, 3, 2, 4), INDELING[4][2]):
+        doos, _ = uitsnede(im.width, im.height, b, h, gez)
+        vel.paste(collage_inkt(im.resize((b, h), Image.LANCZOS, box=doos), nr), (x, y))
+        d = ImageDraw.Draw(vel); d.rectangle((x, y, x + 90, y + 100), fill=1)
+        d.fontmode = "1"; d.text((x + 42, y + 48), str(nr), font=font("vet", 84), fill=0, anchor="mm")
+    return vel
