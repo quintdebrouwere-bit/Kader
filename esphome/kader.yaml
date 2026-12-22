@@ -21,6 +21,7 @@ psram:
   speed: 80MHz
 
 logger:
+  hardware_uart: UART0  # de usb-aansluiting van het kader
 
 ota:
   - platform: esphome
