@@ -35,6 +35,24 @@ POLITIEK = re.compile(r"regering|minister|premier|kamer\b|parlement|begroting|ve
                       r"senaat|coalitie|ontslagnemend|vakbond|pensioen", re.I)
 BUITENLAND = re.compile(r"trump|poetin|\bvs\b|amerikaan|brits|frankrijk|frans|duits|oekra|isra|china|nederland|senaatscommissie", re.I)
 
+# Voorkeuren: omschrijving voor Gemini, en trefwoorden die deze titels vooraan zetten (ook als Gemini niet antwoordt).
+VOORKEUR = {
+    "Politiek": ("federale Belgische politiek of de begroting", re.compile(
+        r"federa(?:al|le)\b|begroting|besparing|saneren|sanering|staatsschuld|meerwaardebelasting|btw\b|indexsprong|arizona|"
+        r"kernkabinet|de wever|minister van (?:financi|begroting)|belgische regering|\bkamer\b", re.I)),
+    "Techniek": ("artificiële intelligentie (AI) of robotica", re.compile(
+        r"\bAI\b|artifici[eë]le intelligentie|kunstmatige intelligentie|chatbot|chatgpt|openai|anthropic|\bclaude\b|\bgemini\b|"
+        r"copilot|taalmodel|deepfake|robot|humano[iï]de", re.I)),
+    "Geneeskunde": ("financiën van artsen en zorg (honoraria, tarieven, budget) of de hervorming van de nomenclatuur", re.compile(
+        r"nomenclatuur|ereloon|erelonen|honorari|supplement(?:en)?\b|tarie(?:f|ven)|remgeld|groeinorm|financier|budget|begroting|"
+        r"besparing|medicomut|tariefakkoord|akkoord artsen|derdebetaler|indexering|fiscaal|fiscale|belasting|pensioen", re.I)),
+}
+
+
+def voorkeur_eerst(rub, titels, aantal=15):
+    pas = VOORKEUR[rub][1].search
+    return ([t for t in titels if pas(t)] + [t for t in titels if not pas(t)])[:aantal]
+
 
 def _schoon(t):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", t or ""))).strip()
@@ -86,9 +104,9 @@ def kies_nieuws(ha, geheugen, nu, opties):
         al = set(geheugen.get("titels", []))
         titels = [t for t in titels if t not in al and len(t) <= 130]
         if rub == "Politiek":
-            binnen = [t for t in titels if POLITIEK.search(t) and not BUITENLAND.search(t)]
-            titels = binnen or [t for t in titels if POLITIEK.search(t)]
-        lijsten[rub] = titels[:15]
+            pol = [t for t in titels if POLITIEK.search(t) or VOORKEUR[rub][1].search(t)]
+            titels = [t for t in pol if not BUITENLAND.search(t)] or pol
+        lijsten[rub] = voorkeur_eerst(rub, titels)
     keuze = gemini(ha, lijsten, opties) if opties.get("gemini", True) else {}
     uit = []
     for rub, bron, _, _ in RUBRIEKEN:
@@ -105,10 +123,11 @@ def gemini(ha, lijsten, opties):
     if not vol:
         return {}
     opdracht = ("Kies per rubriek het nummer van de belangrijkste titel voor een Belgisch gezin. "
+                "Sluit een titel duidelijk aan bij de voorkeur van die rubriek, kies dan de belangrijkste daarvan; anders de belangrijkste van alle. "
                 "Geen reclame, tests, tips of geruchten. Kies geen twee titels over hetzelfde. Antwoord direct.\n")
     velden = {}
     for r, L in vol.items():
-        opdracht += f"\n{r.upper()}:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(L, 1)) + "\n"
+        opdracht += f"\n{r.upper()} (voorkeur: {VOORKEUR[r][0]}):\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(L, 1)) + "\n"
         velden[r.lower()] = {"required": True, "selector": {"number": {"min": 1, "max": len(L)}}}
     import time
     for poging in range(opties.get("pogingen", 4)):
